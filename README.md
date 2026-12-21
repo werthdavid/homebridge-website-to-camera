@@ -1,173 +1,215 @@
 # homebridge-website-to-camera
 
-**Homebridge plugin for displaying a Website (intended for Google Maps-->Traffic) as Camera**
+**Homebridge plugin that shows a website as a camera in HomeKit.** It was built for the Google Maps traffic view, but works with any page: dashboards, weather radar, a status page.
 
-[![NPM version](https://badge.fury.io/js/homebridge-website-to-camera.svg)](https://npmjs.org/package/homebridge-website-to-camera) 
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](http://makeapullrequest.com) 
-[![Downloads](https://img.shields.io/npm/dm/homebridge-website-to-camera.svg)](https://npmjs.org/package/homebridge-website-to-camera)
+[![NPM version](https://img.shields.io/npm/v/homebridge-website-to-camera.svg)](https://www.npmjs.com/package/homebridge-website-to-camera)
+[![Downloads](https://img.shields.io/npm/dm/homebridge-website-to-camera.svg)](https://www.npmjs.com/package/homebridge-website-to-camera)
+[![CI](https://github.com/werthdavid/homebridge-website-to-camera/actions/workflows/ci.yml/badge.svg)](https://github.com/werthdavid/homebridge-website-to-camera/actions/workflows/ci.yml)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://makeapullrequest.com)
 
+<img width="350" src="https://werthdavid.github.io/homebridge-website-to-camera/sample.png" alt="A website shown as a camera in the Home app">
 
-<img width="350" src="https://werthdavid.github.io/homebridge-website-to-camera/sample.png">
-
-
-
-If you find my work useful you can buy me a coffee, I am very thankful for your support. 
+If you find my work useful you can buy me a coffee, I am very thankful for your support.
 
 <a href="https://www.buymeacoffee.com/werthdavid" target="_blank"><img width="140" src="https://bmc-cdn.nyc3.digitaloceanspaces.com/BMC-button-images/custom_images/orange_img.png" alt="Buy Me A Coffee"></a>
 
-# Installation
+## How it works
 
-Make sure you have Homebridge installed.
+The plugin opens the website in a headless Chromium and takes a screenshot whenever HomeKit asks for a camera snapshot. The Home app shows that snapshot as the camera image and refreshes it regularly.
 
-1. Download the latest Chromium `sudo apt-get install chromium-browser`
-2. Verify the Chromium installation by running `chromium-browser`, output should be similar to `(chromium-browser:30533): Gtk-WARNING **: cannot open display`
-3. Install this plugin using: `sudo npm install -g homebridge-website-to-camera`
-4. Update your Homebridge `config.json` using the sample below (append in the block 'platforms' not 'accessories')
+There is no video: tapping the camera keeps showing the snapshot. For real video, e.g. on Apple TV, see [Live mode](#live-mode).
 
+## Requirements
 
-# Configuration
+* [Homebridge](https://homebridge.io) 1.8 or newer, including Homebridge 2
+* Node.js 24 or newer
+* Chromium or Chrome on the machine that runs Homebridge
 
-Update your config similar to this:
-```json
- "platforms": [
-      {
-         "platform": "website-camera",
-         "cameras": [
-            {
-               "name": "Website 1",
-               "url": "https://github.com",
-               "chromiumPath": "/usr/bin/chromium-browser"
-            }
-         ]
-      }
-   ]
-```
+## Installation
 
-**You can add multiple cameras!**
+1. Install Chromium. On Debian and Raspberry Pi OS:
 
-## Config file
+   ```
+   sudo apt-get install chromium
+   ```
 
+   On older releases the package is called `chromium-browser`.
 
-Take a look at the <a href="config.example.json">example config.json</a>
+2. Find out where it was installed. You need this path if it is not `/usr/bin/chromium-browser`:
 
+   ```
+   which chromium chromium-browser
+   ```
 
-Fields:
+3. Install the plugin. In the Homebridge UI, open **Plugins**, search for `homebridge-website-to-camera` and install it. Or on the command line:
 
-* `name` name of the camera (required)
-* `id` unique(!) identifier for that specific camera (optional). Without it, the identifier is built from the first characters of `name`, so cameras whose names start alike (e.g. `Traffic 1` and `Traffic 2`) need an `id`. Changing the `id` of a camera that is already paired makes HomeKit see a new camera.
-* `url` the URL of the website that is to be captured (required)
-* `scale` HomeApp requests a (device dependent) size for the preview-image. 
-With e.g. `scale` set to `2` the virtual browser window is twice that size (defaults to `1.5`). Best is to skip this field.
-* OR `width` / `height` the width/height of the virtual browser window. This is optional and overrides `scale`.
-* `chromiumPath` path to chromium-executable (defaults to "/usr/bin/chromium-browser")
-* `timeout` timeout in ms for waiting until the page has no more pending requests. resembles to puppeteer.goto() (defaults to 10000 --> 10s)
-* `renderTimeout` timeout in ms for waiting AFTER the page has loaded before taking the screenshot. userful for PWAs. (defaults to 1ms)
-* `ignoreHTTPSErrors` ignore HTTPS errors, useful for self-signed certificates (defaults to `false`)
-* `cacheTime` will cache the image for the given time (in seconds) and a new screenshot will be created only if the time since the last screenshot is bigger than the given time
-* `jsFile` specify the full path of a custom JS-file that will be injected to the page (e.g. if you want to hide cookie-banners)
-* `live` enabled live mode to use with ffmpeg plugin (defaults to `false`). See below!
-* `liveSnapshotInterval` takes a screenshot of the website in the specified interval (in milliseconds). 1000 is a good value to start with.
-* `liveRefreshInterval` how often the page should be reloaded in live-mode (in milliseconds). If live mode is not enabled the page will be opened every time a screenshot is taken so refreshing is not needed.
-* `livePort` when `live` is set to true, this will be the port where the live server is running (defaults to 8554). make sure you use a free port especially if you have multiple cameras.
+   ```
+   npm install -g homebridge-website-to-camera
+   ```
 
-Platform fields (next to `cameras`):
+4. Configure at least one camera, see below, and restart Homebridge.
 
-* `debug` logs every snapshot and stream request (defaults to `false`). See [Logging](#logging).
+5. [Add the camera to the Home app](#adding-the-camera-to-the-home-app). It does not show up on its own.
 
-# Logging
+## Configuration
 
-Every log line starts with the name of the camera. By default the plugin only logs what you need to know:
-starting Chromium, warnings (e.g. a page that did not finish loading) and errors (e.g. Chromium could not be started).
-
-If a camera does not respond, set `"debug": true` on the platform and restart Homebridge:
+You can use the settings form in the Homebridge UI or edit `config.json`. The platform goes into the `platforms` block:
 
 ```json
- "platforms": [
+"platforms": [
+  {
+    "platform": "website-camera",
+    "cameras": [
       {
-         "platform": "website-camera",
-         "debug": true,
-         "cameras": [ ... ]
+        "name": "Website 1",
+        "url": "https://github.com",
+        "chromiumPath": "/usr/bin/chromium"
       }
-   ]
+    ]
+  }
+]
 ```
 
-The log then shows every request from HomeKit (`Snapshot requested`, `Stream requested`) and how long a snapshot took.
-If no `Snapshot requested` line shows up while the camera is open in the Home app, HomeKit is not talking to the camera
-at all: remove the camera from the Home app and add it again with the setup code from the Homebridge log.
+You can add as many cameras as you like. A complete file is in [config.example.json](config.example.json).
 
-# Usage
+### Camera options
 
-In some cases, the camera is not visible in Home-App:
-* Press + on top right corner in Home-App
-* Press `Add device`
-* Press `Code missing`
-* Select Camera
-* Provide the code from Homebridge startup output (as stated in your config.json)
+| Option | Default | Description |
+| --- | --- | --- |
+| `name` | required | Name of the camera. |
+| `url` | required | The website to capture. |
+| `id` | from `name` | Unique identifier of the camera. See the note below. |
+| `chromiumPath` | `/usr/bin/chromium-browser` | Path to the Chromium or Chrome executable. |
+| `scale` | `1.5` | The Home app asks for a snapshot size that depends on the device. The browser window is that size times `scale`. Usually best left alone. |
+| `width` / `height` | | Fixed size of the browser window in pixels. Overrides `scale`. |
+| `timeout` | `10000` | How long to wait for the page to finish loading, in milliseconds. After that the screenshot is taken anyway. |
+| `renderTimeout` | `1` | Extra wait after the page has loaded, in milliseconds. Useful for pages that render with JavaScript. |
+| `cacheTime` | off | Reuse a screenshot for this many seconds instead of taking a new one for every request. |
+| `ignoreHTTPSErrors` | `false` | Accept invalid or self-signed certificates. |
+| `jsFile` | | Full path of a JavaScript file that is injected into the page, e.g. to hide a cookie banner. |
+| `live` | `false` | Enables [live mode](#live-mode). |
+| `liveSnapshotInterval` | `1000` | Live mode: time between two frames, in milliseconds. |
+| `liveRefreshInterval` | off | Live mode: reload the page this often, in milliseconds. |
+| `livePort` | `8554` | Live mode: port of the stream server. Every live camera needs its own port. |
 
-# AppleTV / Live-Stream :tada:
+**About `id`:** without it, the identifier is built from the first characters of `name`. Cameras whose names start alike, e.g. `Traffic North` and `Traffic South`, then get the same identifier and the second one is skipped with an error in the log. Give those cameras an `id`. Do not change the `id` of a camera that is already paired, or its name if it has no `id`: HomeKit would see a new camera.
 
-In Homebridge a Camera-Accessory provides two functionalities:
-- deliver a "still image" that serves as a preview for the camera
-- deliver a live-stream if the camera is "clicked"
+### Platform options
 
-In previous versions of the plugin, only the still image was supported. 
-This is a problem for AppleTV as this device does not show the still image, instead it directly shows the live-stream. 
-Implementing the live-stream is not that easy with Node.js (Homekit needs the Camera to connect to the client via SRTP
-and send the video e.g. with x264). Instead of implementing this directly this plugin implements a helper, that lets
-you enable live-streaming via the [homebridge-camera-ffmpeg](https://github.com/Sunoo/homebridge-camera-ffmpeg) plugin.
+These go next to `cameras`.
 
-## Enable Live-Stream
+| Option | Default | Description |
+| --- | --- | --- |
+| `debug` | `false` | Logs every snapshot and stream request. See [Logging](#logging). |
 
-:exclamation: You need to install [homebridge-camera-ffmpeg](https://github.com/Sunoo/homebridge-camera-ffmpeg) as well!
+## Adding the camera to the Home app
+
+Each camera is published as its own HomeKit accessory, separate from the Homebridge bridge. You have to add it once:
+
+1. Look for this line in the Homebridge log. It contains the setup code:
+
+   ```
+   Please add [Website 1 1A2B] manually in Home app. Setup Code: 123-45-678
+   ```
+
+2. In the Home app, tap **+** and then **Add Accessory**.
+3. Tap **More options…** and pick the camera.
+4. Enter the setup code.
+
+## Live mode
+
+A HomeKit camera does two things: it delivers a still image as preview, and a video stream when you open it. This plugin only delivers the still image. Apple TV does not show the still image, it goes straight to the stream.
+
+Sending video to HomeKit is a job for ffmpeg. In live mode this plugin therefore does not publish a camera itself. It serves the website as an MJPEG stream that [homebridge-camera-ffmpeg](https://github.com/homebridge-plugins/homebridge-camera-ffmpeg) turns into a HomeKit camera with video. You need to install that plugin as well.
 
 ```json
- "platforms": [
+"platforms": [
+  {
+    "platform": "website-camera",
+    "cameras": [
       {
-         "platform": "website-camera",
-         "cameras": [
-            {
-              "name": "Website 1",
-              "url": "https://github.com",
-              "live": "true",
-              "liveSnapshotInterval": 1000,
-              "liveRefreshInterval": 5000,
-              "livePort": 8554
-            }
-         ]
-      },
-      {
-        "platform": "Camera-ffmpeg",
-        "cameras": [
-            {
-                "name": "Website Camera",
-                "videoConfig": {
-                "source": "-i http://localhost:8554",
-                "stillImageSource": "-i http://localhost:8554/still"
-                }
-            }
-        ]
+        "name": "Website 1",
+        "url": "https://github.com",
+        "live": "true",
+        "liveSnapshotInterval": 1000,
+        "liveRefreshInterval": 60000,
+        "livePort": 8554
       }
- ]
+    ]
+  },
+  {
+    "platform": "Camera-ffmpeg",
+    "cameras": [
+      {
+        "name": "Website Camera",
+        "videoConfig": {
+          "source": "-i http://localhost:8554",
+          "stillImageSource": "-i http://localhost:8554/still"
+        }
+      }
+    ]
+  }
+]
 ```
 
-:grey_exclamation: if `live` is enabled, the website-to-camera plugin will not expose a camera on its own! 
-There will only be a server listening on the given port that offers a MJPEG live-stream.
+The stream server offers two addresses:
 
-## Live-mode FPS
+* `http://localhost:8554` is the MJPEG stream at 1920x1080.
+* `http://localhost:8554/still` is a single image.
 
-If you set `liveRefreshInterval` to 33, the stream will be served with about 30fps. This will consume CPU accordingly.
-It does work but I recommend setting it to a value >= 1000 (so one picture per second) as this plugin is not optimized
-for fast live videos.
+`liveSnapshotInterval` sets the frame rate: `1000` is one frame per second, `33` is about 30 frames per second. Fast rates use a lot of CPU, the plugin is not optimized for video. A value of 1000 or more is a good choice.
 
-# Development
+## Logging
+
+Every log line starts with the name of the camera. By default the plugin only logs what you need to know: Chromium starting, warnings such as a page that did not finish loading, and errors such as Chromium that could not be started.
+
+For details, set `"debug": true` on the platform and restart Homebridge:
+
+```json
+"platforms": [
+  {
+    "platform": "website-camera",
+    "debug": true,
+    "cameras": [ ... ]
+  }
+]
+```
+
+The log then shows every request from HomeKit (`Snapshot requested`, `Stream requested`) and how long each snapshot took.
+
+## Troubleshooting
+
+**The camera does not show up in the Home app.**
+It has to be added by hand, see [Adding the camera to the Home app](#adding-the-camera-to-the-home-app).
+
+**The camera shows "No Response", or nothing happens after an update or after moving Homebridge.**
+Turn on `debug`. If no `Snapshot requested` line appears while the camera is open in the Home app, HomeKit is not talking to the camera at all. Remove the camera from the Home app and add it again with the setup code from the log.
+
+**`Could not start Chromium` in the log.**
+`chromiumPath` does not point to a Chromium executable. Run `which chromium chromium-browser` and put the result into the config.
+
+**The image is blank or incomplete.**
+The screenshot was taken before the page was ready. Raise `timeout` for slow connections and `renderTimeout` for pages that build their content with JavaScript.
+
+**The page uses a self-signed certificate.**
+Set `ignoreHTTPSErrors` to `true`.
+
+**A camera is skipped with "has the same identifier as".**
+Two camera names start alike. Give the skipped camera an `id`.
+
+If none of this helps, open an [issue](https://github.com/werthdavid/homebridge-website-to-camera/issues) and include the log with `debug` turned on.
+
+## Development
 
 ```
 npm install
 npm test
 ```
 
-The tests run without Chromium and against the Homebridge version that is installed in `node_modules`.
+The tests run without Chromium, against the Homebridge version that is installed in `node_modules`. CI runs them against Homebridge 1 and 2.
 
-# Background
+To release, bump the version in `package.json`, merge, and push a tag `vX.Y.Z`. The release workflow publishes to npm and creates the GitHub release.
 
-The plugin uses Puppeteer/Chrome headless to capture the screenshots. The Browser instance stays open all the time for better performance and less CPU/Mem consumption.
+## Background
+
+The plugin uses [Puppeteer](https://pptr.dev) to drive Chromium. The browser is started with the first snapshot and reused for the following ones. It is restarted after five minutes to keep memory use down, and whenever it crashes. If Homebridge runs as root, Chromium is started without its sandbox, because it refuses to start otherwise.
