@@ -1,59 +1,63 @@
 "use strict";
-const packageJSON = require("./package.json");
-const CameraSource = require("./CameraSource");
-const CameraServer = require("./CameraServer");
-const ScreenshotHelper = require("./ScreenshotHelper");
 
-module.exports = (hap, Accessory, log) => class CameraAccessory extends Accessory {
+const packageJSON = require("./package.json");
+const Camera = require("./CameraSource");
+const CameraServer = require("./CameraServer");
+const {createLogger} = require("./Logger");
+
+const DEFAULT_NAME = "Website to Camera";
+
+const isLive = (conf) => conf.live === true || conf.live === "true";
+
+/**
+ * Serial number of the accessory. The accessory UUID is derived from it, so it
+ * must stay stable: changing it would make HomeKit see a new camera.
+ */
+function accessoryId(conf) {
+    let id = conf.id || "";
+    if (id === "") {
+        for (let i = 0; i < conf.name.length; i++) {
+            id += conf.name.charCodeAt(i).toString(10);
+        }
+    }
+    return id.substring(0, 12);
+}
+
+module.exports = (hap, Accessory, log, {debug = false} = {}) => class CameraAccessory extends Accessory {
     constructor(conf) {
-        conf = conf || {};
-        var name = conf.name || "Website to Camera";
-        var id = conf.id || "";
-        // Generate id from name
-        if (id === "") {
-            for (let i = 0; i < name.length; i++) {
-                id += name.charCodeAt(i).toString(10);
+        conf = {...conf, name: (conf && conf.name) || DEFAULT_NAME};
+        const id = accessoryId(conf);
+        const uuid = hap.uuid.generate("homebridge-website-to-camera:" + id);
+        super(conf.name, uuid, isLive(conf) ? hap.Categories.OTHER : hap.Categories.CAMERA);
+
+        this.log = createLogger(log, {prefix: conf.name, debug});
+        this.getService(hap.Service.AccessoryInformation)
+            .setCharacteristic(hap.Characteristic.Manufacturer, "David")
+            .setCharacteristic(hap.Characteristic.Model, "Website")
+            .setCharacteristic(hap.Characteristic.SerialNumber, id)
+            .setCharacteristic(hap.Characteristic.FirmwareRevision, packageJSON.version);
+        this.on("identify", (paired, callback) => {
+            this.log.info("Identify requested");
+            if (callback) {
+                callback();
             }
-        }
-        if (id.length > 12) {
-            id = id.substr(0, 12);
-        }
-        var uuid = hap.uuid.generate("homebridge-website-to-camera:" + id);
-        if (conf.live === "true") {
-            super(name, uuid, hap.Categories.OTHER);
-            this.getService(hap.Service.AccessoryInformation)
-                .setCharacteristic(hap.Characteristic.Manufacturer, "David")
-                .setCharacteristic(hap.Characteristic.Model, "Website")
-                .setCharacteristic(hap.Characteristic.SerialNumber, id)
-                .setCharacteristic(hap.Characteristic.FirmwareRevision, packageJSON.version);
-            this.on("identify", function (paired, callback) {
-                log("identify");
-                if (!!callback) {
-                    callback();
-                }
-            });
-            this.screenshotHelper = new ScreenshotHelper(log, conf.url, conf.chromiumPath, conf.ignoreHTTPSErrors, conf.jsFile);
-            new CameraServer(hap, conf, log);
+        });
+
+        if (isLive(conf)) {
+            this.cameraServer = new CameraServer(conf, this.log);
         } else {
-            super(name, uuid, hap.Categories.CAMERA);
-            this.getService(hap.Service.AccessoryInformation)
-                .setCharacteristic(hap.Characteristic.Manufacturer, "David")
-                .setCharacteristic(hap.Characteristic.Model, "Website")
-                .setCharacteristic(hap.Characteristic.SerialNumber, id)
-                .setCharacteristic(hap.Characteristic.FirmwareRevision, packageJSON.version);
-            this.on("identify", function (paired, callback) {
-                log("identify");
-                if (!!callback) {
-                    callback();
-                }
-            });
-            const cameraSource = new CameraSource(hap, conf, log);
-            if (typeof hap.CameraController === "function" && typeof this.configureController === "function") {
-                const controller = cameraSource.createController();
-                this.configureController(controller);
-            } else {
-                this.configureCameraSource(cameraSource);
-            }
+            this.camera = new Camera(hap, conf, this.log);
+            this.configureController(this.camera.createController());
+        }
+    }
+
+    /** Releases browser and server. Called when Homebridge shuts down. */
+    async close() {
+        if (this.cameraServer) {
+            await this.cameraServer.close();
+        }
+        if (this.camera) {
+            await this.camera.close();
         }
     }
 };

@@ -1,127 +1,199 @@
+"use strict";
+
+const fs = require("node:fs/promises");
 const puppeteer = require("puppeteer-core");
-const fs = require("fs");
-const promiseTimeout = require("promise-timeout");
+const {describeError} = require("./Logger");
 
-module.exports = ScreenshotHelper;
+const DEFAULT_CHROMIUM_PATH = "/usr/bin/chromium-browser";
+const DEFAULT_MAX_BROWSER_AGE_MS = 5 * 60 * 1000;
+const BROWSER_CLOSE_TIMEOUT_MS = 5000;
 
-function ScreenshotHelper(log, url, chromiumPath = "/usr/bin/chromium-browser", ignoreHTTPSErrors = false, jsFile = undefined) {
-    this.log = log;
-    this.url = url;
-    this.chromiumPath = chromiumPath;
-    this.ignoreHTTPSErrors = ignoreHTTPSErrors;
-    this.log("Initialized ScreenshotHelper");
-    this.jsFile = jsFile;
-}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-ScreenshotHelper.prototype.sleep = function timeout(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-};
+/**
+ * Owns one headless Chromium instance and takes screenshots of one URL.
+ *
+ * The browser is started on first use, shared by concurrent requests and
+ * restarted when it gets older than `maxBrowserAgeMs` (0 disables this) or
+ * when it disconnects.
+ */
+class ScreenshotHelper {
+    constructor({
+        log,
+        url,
+        chromiumPath = DEFAULT_CHROMIUM_PATH,
+        ignoreHTTPSErrors = false,
+        jsFile,
+        maxBrowserAgeMs = DEFAULT_MAX_BROWSER_AGE_MS,
+        launch = (options) => puppeteer.launch(options)
+    }) {
+        this.log = log;
+        this.url = url;
+        this.chromiumPath = chromiumPath || DEFAULT_CHROMIUM_PATH;
+        this.ignoreHTTPSErrors = ignoreHTTPSErrors === true || ignoreHTTPSErrors === "true";
+        this.jsFile = jsFile;
+        this.maxBrowserAgeMs = maxBrowserAgeMs;
+        this.launch = launch;
 
-ScreenshotHelper.prototype.getScreenshot = async function (width, height, networkTimeout, renderTimeout) {
-    const page = await this.getPage(width, height, networkTimeout, renderTimeout);
-    const screenshot = await this.makeScreenshot(page);
-    page.close();
-    return screenshot;
-};
+        this.browserPromise = undefined;
+        this.browserOpenedAt = 0;
+        this.screenshotsInFlight = 0;
+        this.closingBrowsers = new WeakSet();
+    }
 
-ScreenshotHelper.prototype.getPage = async function (width, height, networkTimeout, renderTimeout) {
-    if (!!this.browser) {
-        if (Date.now() - this.browserOpenedAt > (5 * 60 * 1000)) {
-            await this._shutdownBrowser(this.browser);
-            await this.browser.close();
-            this.browser = undefined;
+    /** Opens the page, takes one screenshot and closes the page again. */
+    async getScreenshot(width, height, networkTimeout, renderTimeout) {
+        this.screenshotsInFlight += 1;
+        try {
+            const page = await this.getPage(width, height, networkTimeout, renderTimeout);
+            try {
+                return await this.makeScreenshot(page);
+            } finally {
+                await this.closePage(page);
+            }
+        } finally {
+            this.screenshotsInFlight -= 1;
         }
     }
-    if (!this.browser) {
-        this.log("Starting new instance of Chromium: " + this.chromiumPath);
+
+    /** Opens the configured URL in a new page. The caller has to close the page. */
+    async getPage(width, height, networkTimeout, renderTimeout) {
+        const browser = await this._getBrowser();
+        const page = await browser.newPage();
+        try {
+            this.log.debug(`Opening ${this.url} at ${width}x${height}`);
+            await page.setViewport({width, height});
+            try {
+                await page.goto(this.url, {waitUntil: "networkidle2", timeout: networkTimeout});
+            } catch (error) {
+                this.log.warn(`Page did not finish loading, the screenshot may be incomplete: ${describeError(error)}`);
+            }
+            await sleep(renderTimeout);
+            if (this.jsFile) {
+                try {
+                    await this.addJs(page, this.jsFile);
+                } catch (error) {
+                    this.log.warn(`Could not inject ${this.jsFile}: ${describeError(error)}`);
+                }
+            }
+            return page;
+        } catch (error) {
+            await this.closePage(page);
+            throw error;
+        }
+    }
+
+    async makeScreenshot(page) {
+        return page.screenshot({type: "jpeg"});
+    }
+
+    async refresh(page, networkTimeout) {
+        await page.reload({waitUntil: "networkidle2", timeout: networkTimeout});
+    }
+
+    async addJs(page, jsFile) {
+        const content = await fs.readFile(jsFile, "utf8");
+        await page.addScriptTag({content});
+    }
+
+    async closePage(page) {
+        try {
+            await page.close();
+        } catch (error) {
+            this.log.debug(`Could not close page: ${describeError(error)}`);
+        }
+    }
+
+    /** Shuts the browser down. It is started again on the next request. */
+    async close() {
+        const browserPromise = this.browserPromise;
+        this.browserPromise = undefined;
+        if (!browserPromise) {
+            return;
+        }
+        const browser = await browserPromise.catch(() => undefined);
+        if (browser) {
+            await this._closeBrowser(browser);
+        }
+    }
+
+    async _getBrowser() {
+        const tooOld = this.maxBrowserAgeMs > 0 && Date.now() - this.browserOpenedAt > this.maxBrowserAgeMs;
+        // Only recycle while idle (this call is the one screenshot in flight), otherwise
+        // a screenshot that is still running would lose its browser.
+        if (this.browserPromise && tooOld && this.screenshotsInFlight <= 1) {
+            this.log.debug("Restarting Chromium to free memory");
+            await this.close();
+        }
+        if (!this.browserPromise) {
+            const browserPromise = this._launchBrowser();
+            this.browserPromise = browserPromise;
+            this.browserOpenedAt = Date.now();
+            browserPromise.catch(() => {
+                // Let the next request try again instead of caching the failure.
+                if (this.browserPromise === browserPromise) {
+                    this.browserPromise = undefined;
+                }
+            });
+        }
+        return this.browserPromise;
+    }
+
+    async _launchBrowser() {
+        this.log.info(`Starting Chromium (${this.chromiumPath})`);
         const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
-        this.browser = await puppeteer.launch(
-            {
+        let browser;
+        try {
+            browser = await this.launch({
                 executablePath: this.chromiumPath,
                 headless: true,
-                ignoreHTTPSErrors: this.ignoreHTTPSErrors,
+                acceptInsecureCerts: this.ignoreHTTPSErrors,
                 args: isRoot ? ["--no-sandbox"] : []
+            });
+        } catch (error) {
+            throw new Error(
+                `Could not start Chromium at "${this.chromiumPath}" (check the "chromiumPath" setting): ${describeError(error)}`,
+                {cause: error}
+            );
+        }
+        const browserPromise = this.browserPromise;
+        browser.on("disconnected", () => {
+            if (this.closingBrowsers.has(browser)) {
+                return;
+            }
+            this.log.warn("Chromium disconnected unexpectedly, it will be restarted on the next request");
+            if (this.browserPromise === browserPromise) {
+                this.browserPromise = undefined;
+            }
+        });
+        this.log.debug("Chromium started");
+        return browser;
+    }
+
+    async _closeBrowser(browser) {
+        this.closingBrowsers.add(browser);
+        this.log.debug("Shutting down Chromium");
+        let timer;
+        const timedOut = new Promise((resolve) => {
+            timer = setTimeout(() => resolve("timeout"), BROWSER_CLOSE_TIMEOUT_MS);
+        });
+        const closed = browser.close().then(
+            () => "closed",
+            (error) => {
+                this.log.warn(`Error closing Chromium: ${describeError(error)}`);
+                return "error";
             }
         );
-        this.browserOpenedAt = Date.now();
-        this.log("Chromium started");
-    }
-    this.log("Opening new page");
-    const page = await this.browser.newPage();
-    this.log("Setting Viewport to " + width + "x" + height);
-    await page.setViewport({width: width, height: height});
-    this.log("Going to page: " + this.url);
-    try {
-        await page.goto(this.url, {waitUntil: "networkidle2", timeout: networkTimeout});
-    } catch (err){
-        this.log("Error waiting for page to load: " + err.message);
-        this.log("I will still try to take a screenshot, but it might be incomplete.");
-    }
-    this.log("Loading finished, waiting " + renderTimeout + "ms before taking screenshot");
-    await this.sleep(renderTimeout);
-    if (!!this.jsFile) {
-        try {
-            await this.addJs(page, this.jsFile);
-        } catch (err) {
-            this.log("Error adding JS to page: " + err.message);
+        const result = await Promise.race([closed, timedOut]);
+        clearTimeout(timer);
+        if (result !== "closed") {
+            this.log.warn("Chromium did not shut down cleanly, killing the process");
+            const child = typeof browser.process === "function" ? browser.process() : undefined;
+            if (child) {
+                child.kill("SIGKILL");
+            }
         }
     }
-    return page;
-};
+}
 
-ScreenshotHelper.prototype.makeScreenshot = async function (page, doLog = true) {
-    const screenshot = await page.screenshot({type: "jpeg"});
-    if (doLog) {
-        this.log("Created screenshot");
-    }
-    return screenshot;
-};
-
-ScreenshotHelper.prototype.refresh = async function (page, networkTimeout) {
-    await page.reload({waitUntil: "networkidle2", timeout: networkTimeout});
-};
-
-ScreenshotHelper.prototype.addJs = async function (page, jsFile) {
-    const file = fs.readFileSync(jsFile, "utf8");
-    await page.addScriptTag({content: file});
-};
-
-ScreenshotHelper.prototype._shutdownBrowser = async function shutdown(browser) {
-    console.log("Shutting down Browser");
-    try {
-        const pages = await browser.pages();
-        let page;
-
-        console.log("Pages open:", pages.length);
-
-        for (let i = 0; i < pages.length; i++) {
-            page = pages[i];
-
-            if (page.crawler_cdp_client)
-                page.crawler_cdp_client.off('Network.requestIntercepted');
-
-            page.off("request");
-            page.off("response");
-            page.off("framenavigated");
-
-            await page.goto("about:blank");
-        }
-    } catch (e) {
-        console.error("Unexpected error when closing page:", e);
-    }
-
-    if (browser) {
-        try {
-            browser.off('disconnected');
-
-            // Give the browser 5 seconds to shut down
-            await promiseTimeout.timeout(
-                browser.close().catch((e) => {
-                    console.error("Error closing browser:", e)
-                }), 5000
-            ).catch(async () => monitorBrowserStop(browser));
-        } catch (e) {
-            console.error("Unexpected error when closing browser:", e);
-        }
-    }
-};
+module.exports = ScreenshotHelper;
