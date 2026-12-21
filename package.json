@@ -40,7 +40,7 @@
   "homepage": "https://github.com/werthdavid/homebridge-website-to-camera#readme",
   "dependencies": {
     "mjpeg-server": "^0.3.1",
-    "puppeteer-core": "^24.42.0"
+    "puppeteer-core": "^26.3.0"
   },
   "devDependencies": {
     "homebridge": "^1.8.4 || ^2.0.0"
