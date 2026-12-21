@@ -195,7 +195,9 @@ Camera.prototype.prepareStream = function (request, callback) {
     response.address = addressResp;
     this.pendingSessions[this.normalizeSessionIdentifier(sessionID)] = sessionInfo;
 
-    if (callback.length >= 2) {
+    // CameraController expects (error, response); the legacy StreamController expects (response).
+    // callback.length is unreliable here: HAP-NodeJS wraps the callback, which reports length 0.
+    if (this.controller) {
         callback(undefined, response);
     } else {
         callback(response);
