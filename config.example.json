@@ -21,6 +21,7 @@
         },
         {
           "name": "Google Maps Traffic #2",
+          "id": "traffic2",
           "url": "http://google.com",
           "scale": 1
         }

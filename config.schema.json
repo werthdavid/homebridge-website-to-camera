@@ -11,6 +11,12 @@
       "platform":{
         "type":"string"
       },
+      "debug":{
+        "title":"Detailed logging",
+        "description":"Logs every snapshot and stream request. Useful when a camera does not respond.",
+        "type":"boolean",
+        "default": false
+      },
       "cameras":{
         "type":"array",
         "additionalItems":true,
@@ -27,6 +33,11 @@
               "title":"URL of the Website to display",
               "type":"string",
               "required": true
+            },
+            "id":{
+              "title":"Unique identifier",
+              "description":"Needed when the names of several cameras start alike. Changing it makes HomeKit see a new camera.",
+              "type":"string"
             },
             "height":{
               "title":"Height of the Browser-window (leave empty to use device width)",
@@ -53,6 +64,12 @@
             "cacheTime":{
               "title":"Cache Time (enable this if you want to cache the image for the given time)",
               "type":"integer"
+            },
+            "ignoreHTTPSErrors":{
+              "title":"Ignore HTTPS errors",
+              "description":"Accept invalid or self-signed certificates",
+              "type":"boolean",
+              "default": false
             },
             "chromiumPath":{
               "title":"Chromium Path",

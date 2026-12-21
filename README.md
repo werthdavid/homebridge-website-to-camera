@@ -54,10 +54,10 @@ Take a look at the <a href="config.example.json">example config.json</a>
 Fields:
 
 * `name` name of the camera (required)
-* `id` unique(!) identifier for that specific camera (optional)
+* `id` unique(!) identifier for that specific camera (optional). Without it, the identifier is built from the first characters of `name`, so cameras whose names start alike (e.g. `Traffic 1` and `Traffic 2`) need an `id`. Changing the `id` of a camera that is already paired makes HomeKit see a new camera.
 * `url` the URL of the website that is to be captured (required)
 * `scale` HomeApp requests a (device dependent) size for the preview-image. 
-With e.g. `scale` set to `2` (default) the virtual browser window is set to this size. Best is to skip this field.
+With e.g. `scale` set to `2` the virtual browser window is twice that size (defaults to `1.5`). Best is to skip this field.
 * OR `width` / `height` the width/height of the virtual browser window. This is optional and overrides `scale`.
 * `chromiumPath` path to chromium-executable (defaults to "/usr/bin/chromium-browser")
 * `timeout` timeout in ms for waiting until the page has no more pending requests. resembles to puppeteer.goto() (defaults to 10000 --> 10s)
@@ -69,6 +69,31 @@ With e.g. `scale` set to `2` (default) the virtual browser window is set to this
 * `liveSnapshotInterval` takes a screenshot of the website in the specified interval (in milliseconds). 1000 is a good value to start with.
 * `liveRefreshInterval` how often the page should be reloaded in live-mode (in milliseconds). If live mode is not enabled the page will be opened every time a screenshot is taken so refreshing is not needed.
 * `livePort` when `live` is set to true, this will be the port where the live server is running (defaults to 8554). make sure you use a free port especially if you have multiple cameras.
+
+Platform fields (next to `cameras`):
+
+* `debug` logs every snapshot and stream request (defaults to `false`). See [Logging](#logging).
+
+# Logging
+
+Every log line starts with the name of the camera. By default the plugin only logs what you need to know:
+starting Chromium, warnings (e.g. a page that did not finish loading) and errors (e.g. Chromium could not be started).
+
+If a camera does not respond, set `"debug": true` on the platform and restart Homebridge:
+
+```json
+ "platforms": [
+      {
+         "platform": "website-camera",
+         "debug": true,
+         "cameras": [ ... ]
+      }
+   ]
+```
+
+The log then shows every request from HomeKit (`Snapshot requested`, `Stream requested`) and how long a snapshot took.
+If no `Snapshot requested` line shows up while the camera is open in the Home app, HomeKit is not talking to the camera
+at all: remove the camera from the Home app and add it again with the setup code from the Homebridge log.
 
 # Usage
 
@@ -133,6 +158,15 @@ There will only be a server listening on the given port that offers a MJPEG live
 If you set `liveRefreshInterval` to 33, the stream will be served with about 30fps. This will consume CPU accordingly.
 It does work but I recommend setting it to a value >= 1000 (so one picture per second) as this plugin is not optimized
 for fast live videos.
+
+# Development
+
+```
+npm install
+npm test
+```
+
+The tests run without Chromium and against the Homebridge version that is installed in `node_modules`.
 
 # Background
 
