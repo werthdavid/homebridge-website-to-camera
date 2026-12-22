@@ -84,7 +84,9 @@ class ScreenshotHelper {
     }
 
     async makeScreenshot(page) {
-        return page.screenshot({type: "jpeg"});
+        // Puppeteer returns a plain Uint8Array; HAP and the MJPEG server work with Buffers.
+        const image = await page.screenshot({type: "jpeg"});
+        return Buffer.isBuffer(image) ? image : Buffer.from(image.buffer, image.byteOffset, image.byteLength);
     }
 
     async refresh(page, networkTimeout) {

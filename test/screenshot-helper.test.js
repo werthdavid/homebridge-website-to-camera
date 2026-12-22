@@ -120,3 +120,11 @@ test("close shuts the browser down", async () => {
     await helper.close();
     assert.equal(browsers[0].closed, true);
 });
+
+test("returns the screenshot as a Buffer even when Puppeteer hands back a Uint8Array", async () => {
+    const page = fakePage({screenshot: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9])});
+    const {helper} = setup({browserFactory: () => fakeBrowser({page: () => page})});
+    const image = await helper.getScreenshot(800, 600, 1000, 1);
+    assert.equal(Buffer.isBuffer(image), true);
+    assert.deepEqual(image, JPEG);
+});
